@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Repositories\ShowtimeseatRepository;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 
 class ShowtimeseatService
 {
@@ -19,9 +20,6 @@ class ShowtimeseatService
         return $this->showtimeseatRepository->getAll();
     }
 
-    /**
-     * ✅ Hàm phân trang
-     */
     public function getPaged($page, $limit, $showtimeId = '', $status = '')
     {
         return $this->showtimeseatRepository->getPaged($page, $limit, $showtimeId, $status);
@@ -39,7 +37,12 @@ class ShowtimeseatService
         }
         $data['CreatedAt'] = now();
         $data['UpdatedAt'] = now();
-        return $this->showtimeseatRepository->create($data);
+
+        $showtimeseat = $this->showtimeseatRepository->create($data);
+
+        $this->broadcastSeatStatus($showtimeseat);
+
+        return $showtimeseat;
     }
 
     public function update($id, array $data)
@@ -48,12 +51,45 @@ class ShowtimeseatService
             $data['UpdatedBy'] = Auth::user()->UserId;
         }
         $data['UpdatedAt'] = now();
-        return $this->showtimeseatRepository->update($id, $data);
+
+        $showtimeseat = $this->showtimeseatRepository->update($id, $data);
+
+        // 🔥 Lưu / xóa hold trong Redis theo Status
+        $status = $data['Status'] ?? $showtimeseat->Status ?? '';
+        $seatId = (int) ($showtimeseat->ShowtimeSeatId ?? 0);
+
+        if ($seatId > 0) {
+            if ($status === 'Held') {
+                $userId = Auth::check() ? (int) Auth::user()->UserId : 0;
+                SeatHoldService::hold($seatId, $userId);
+            } elseif (in_array($status, ['Available', 'Reserved'], true)) {
+                SeatHoldService::release($seatId);
+            }
+        }
+
+        $this->broadcastSeatStatus($showtimeseat);
+
+        return $showtimeseat;
     }
 
     public function delete($id)
     {
-        return $this->showtimeseatRepository->delete($id);
+        $showtimeseat    = $this->showtimeseatRepository->getById($id);
+        $showtimeId      = $showtimeseat->ShowtimeId ?? null;
+        $showtimeSeatId  = $showtimeseat->ShowtimeSeatId ?? null;
+
+        $result = $this->showtimeseatRepository->delete($id);
+
+        if ($result && $showtimeId && $showtimeSeatId) {
+            try {
+                SeatHoldService::release((int) $showtimeSeatId);
+                SocketService::seatUnlocked((int) $showtimeId, (int) $showtimeSeatId);
+            } catch (\Throwable $e) {
+                Log::error('Broadcast seat unlock failed: ' . $e->getMessage());
+            }
+        }
+
+        return $result;
     }
 
     public function getSeatsByShowtimeId($showtimeId)
@@ -74,7 +110,35 @@ class ShowtimeseatService
             $showtime->RoomId,
             $createdBy
         );
-        
+
         return ['success' => true];
+    }
+
+    /**
+     * Broadcast realtime trạng thái ghế
+     * Enum DB: Available, Reserved, Held, Broken, Maintenance, Inactive
+     */
+    private function broadcastSeatStatus($showtimeseat): void
+    {
+        try {
+            $showtimeId     = (int) ($showtimeseat->ShowtimeId ?? 0);
+            $showtimeSeatId = (int) ($showtimeseat->ShowtimeSeatId ?? 0);
+            $status         = (string) ($showtimeseat->Status ?? '');
+            $userId         = Auth::check() ? (int) Auth::user()->UserId : 0;
+
+            if ($showtimeId <= 0 || $showtimeSeatId <= 0) {
+                return;
+            }
+
+            if (in_array($status, ['Held', 'Reserved', 'Locked', 'Pending'], true)) {
+                SocketService::seatLocked($showtimeId, $showtimeSeatId, $userId);
+            } elseif (in_array($status, ['Booked', 'Sold', 'Paid'], true)) {
+                SocketService::seatBooked($showtimeId, $showtimeSeatId, $userId);
+            } elseif (in_array($status, ['Available', 'Empty', 'Free', 'Inactive'], true)) {
+                SocketService::seatUnlocked($showtimeId, $showtimeSeatId);
+            }
+        } catch (\Throwable $e) {
+            Log::error('Broadcast seat status failed: ' . $e->getMessage());
+        }
     }
 }

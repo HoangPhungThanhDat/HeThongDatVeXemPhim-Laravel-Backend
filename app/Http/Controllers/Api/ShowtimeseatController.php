@@ -8,6 +8,7 @@ use App\Http\Requests\StoreShowtimeseatRequest;
 use App\Http\Resources\ShowtimeseatResource;
 use App\Http\Controllers\Controller;
 use App\Services\ShowtimeseatService;
+use App\Services\SeatHoldService;
 
 class ShowtimeseatController extends Controller
 {
@@ -24,7 +25,6 @@ class ShowtimeseatController extends Controller
         return ShowtimeseatResource::collection($showtimeseats);
     }
 
-    // ✅ Phân trang server-side
     public function getPaged(Request $request): JsonResponse
     {
         $page       = max(1, (int) $request->query('page',  1));
@@ -32,7 +32,6 @@ class ShowtimeseatController extends Controller
         $showtimeId = $request->query('showtime_id', '');
         $status     = $request->query('status', '');
 
-        // Gọi xuống Service -> Repository
         $result = $this->showtimeseatService->getPaged($page, $limit, $showtimeId, $status);
 
         return response()->json([
@@ -59,7 +58,18 @@ class ShowtimeseatController extends Controller
     public function update(StoreShowtimeseatRequest $request, $ShowtimeSeatId)
     {
         $showtimeseat = $this->showtimeseatService->update($ShowtimeSeatId, $request->validated());
-        return new ShowtimeseatResource($showtimeseat);
+
+        // 🔥 Trả thêm expiredAt khi Status = Held
+        $expiredAt = null;
+        if ($showtimeseat->Status === 'Held') {
+            $hold = SeatHoldService::get((int) $showtimeseat->ShowtimeSeatId);
+            $expiredAt = $hold['expiredAt'] ?? null;
+        }
+
+        return response()->json([
+            'data'      => new ShowtimeseatResource($showtimeseat),
+            'expiredAt' => $expiredAt,
+        ]);
     }
 
     public function destroy($ShowtimeSeatId)
@@ -68,7 +78,6 @@ class ShowtimeseatController extends Controller
         return response()->json(['message' => 'showtimeseat deleted successfully']);
     }
 
-    // GET /api/showtimes/{showtimeId}/seats
     public function getSeatsByShowtime($showtimeId)
     {
         $seats = $this->showtimeseatService->getSeatsByShowtimeId($showtimeId);
@@ -79,7 +88,20 @@ class ShowtimeseatController extends Controller
         ]);
     }
 
-    // POST /api/showtimes/{showtimeId}/generate-seats
+    /**
+     * 🔥 MỚI: Lấy danh sách ghế đang Held của 1 showtime
+     * Dùng khi client F5 để đồng bộ lại trạng thái
+     */
+    public function getHeldSeats($showtimeId): JsonResponse
+    {
+        $heldSeats = SeatHoldService::getHeldSeatsForShowtime((int) $showtimeId);
+
+        return response()->json([
+            'success' => true,
+            'data'    => $heldSeats,
+        ]);
+    }
+
     public function generateSeats($showtimeId): JsonResponse
     {
         $result = $this->showtimeseatService->generateSeatsForShowtime($showtimeId);
