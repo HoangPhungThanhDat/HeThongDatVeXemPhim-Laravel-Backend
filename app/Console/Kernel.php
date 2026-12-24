@@ -4,8 +4,6 @@ namespace App\Console;
 
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 
 class Kernel extends ConsoleKernel
 {
@@ -14,11 +12,12 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule): void
     {
-        // ✅ ĐÃ XÓA HOÀN TOÀN CÁC LỊCH CHẠY TỰ ĐỘNG CẬP NHẬT TRẠNG THÁI PHIM
-        // Trạng thái phim giờ đây sẽ được cập nhật thủ công từ giao diện Admin.
-        
-        // Nếu sau này bạn cần thêm các lịch chạy ngầm khác (ví dụ: xóa vé rác, gửi mail...),
-        // bạn có thể thêm vào bên dưới dòng này.
+        // 🔥 Tự động unlock ghế Held quá 4 phút (chạy mỗi phút)
+        $schedule->command('seats:auto-unlock')
+            ->everyMinute()
+            ->withoutOverlapping();
+
+        // (Các lịch khác nếu sau này cần — thêm vào dưới đây)
     }
 
     /**

@@ -74,8 +74,14 @@ class Orderdetail extends Model
 
 	public function foodanddrink()
 	{
-		return $this->belongsTo(Foodanddrink::class, 'ItemId');
+		return $this->belongsTo(Foodanddrink::class, 'ItemId', 'ItemId');
 	}
+
+    
+    public function item()
+    {
+        return $this->foodanddrink();
+    }
 
 	public function user()
 	{

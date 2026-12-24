@@ -55,4 +55,10 @@ class Order extends Model
     {
         return $this->hasMany(Orderdetail::class, 'OrderId', 'OrderId');
     }
+
+
+    public function payments()
+{
+    return $this->hasMany(Payment::class, 'OrderId', 'OrderId');
+}
 }

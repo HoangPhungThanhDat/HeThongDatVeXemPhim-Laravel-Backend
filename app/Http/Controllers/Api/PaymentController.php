@@ -15,9 +15,6 @@ class PaymentController extends Controller
         $this->paymentService = $paymentService;
     }
 
-    /**
-     * Lấy danh sách thanh toán (Admin)
-     */
     public function index()
     {
         return response()->json([
@@ -26,9 +23,6 @@ class PaymentController extends Controller
         ]);
     }
 
-    /**
-     * Tạo URL thanh toán VNPay
-     */
     public function createPaymentUrl(Request $request)
     {
         $request->validate([
@@ -59,9 +53,6 @@ class PaymentController extends Controller
         }
     }
 
-    /**
-     * IPN từ VNPay gọi ngầm
-     */
     public function vnpayIpn(Request $request)
     {
         $inputData = array_filter(
@@ -73,9 +64,6 @@ class PaymentController extends Controller
         return response()->json($this->paymentService->handleIpn($inputData));
     }
 
-    /**
-     * Kiểm tra kết quả thanh toán (Frontend gọi)
-     */
     public function checkPaymentStatus(Request $request)
     {
         $txnRef = $request->input('vnp_TxnRef');

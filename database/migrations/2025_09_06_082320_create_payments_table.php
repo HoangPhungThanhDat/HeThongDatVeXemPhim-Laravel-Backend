@@ -13,6 +13,10 @@ return new class extends Migration
     {
         Schema::create('payments', function (Blueprint $table) {
             $table->integer('PaymentId', true);
+            // Liên kết với đơn hàng
+            $table->integer('OrderId')
+                ->nullable()
+                ->index('idx_payments_order');
             $table->integer('TicketId')->nullable()->index('idx_payments_ticket');
             $table->decimal('Amount', 10)->default(0);
             $table->enum('PaymentMethod', ['CreditCard', 'Momo', 'ZaloPay', 'Cash', 'Other'])->default('Other');

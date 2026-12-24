@@ -1,34 +1,10 @@
 <?php
 
-/**
- * Created by Reliese Model.
- */
-
 namespace App\Models;
 
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 
-/**
- * Class Payment
- * 
- * @property int $PaymentId
- * @property int|null $TicketId
- * @property float $Amount
- * @property string $PaymentMethod
- * @property string $PaymentStatus
- * @property Carbon|null $PaymentDate
- * @property string $Status
- * @property Carbon $CreatedAt
- * @property Carbon $UpdatedAt
- * @property int|null $CreatedBy
- * @property int|null $UpdatedBy
- * 
- * @property Ticket|null $ticket
- * @property User|null $user
- *
- * @package App\Models
- */
 class Payment extends Model
 {
 	protected $table = 'payments';
@@ -36,6 +12,7 @@ class Payment extends Model
 	public $timestamps = false;
 
 	protected $casts = [
+		'OrderId' => 'int', // Đã thêm
 		'TicketId' => 'int',
 		'Amount' => 'float',
 		'PaymentDate' => 'datetime',
@@ -46,6 +23,7 @@ class Payment extends Model
 	];
 
 	protected $fillable = [
+		'OrderId', 
 		'TicketId',
 		'Amount',
 		'PaymentMethod',
@@ -62,24 +40,12 @@ class Payment extends Model
     protected static function booted()
     {
         static::creating(function ($payment) {
-            // Nếu chưa có ngày thanh toán -> gán hiện tại
-            if (empty($payment->PaymentDate)) {
-                $payment->PaymentDate = Carbon::now();
-            }
-
-            // Nếu chưa có ngày tạo -> gán hiện tại
-            if (empty($payment->CreatedAt)) {
-                $payment->CreatedAt = Carbon::now();
-            }
-
-            // Nếu chưa có ngày cập nhật -> gán hiện tại
-            if (empty($payment->UpdatedAt)) {
-                $payment->UpdatedAt = Carbon::now();
-            }
+            if (empty($payment->PaymentDate)) $payment->PaymentDate = Carbon::now();
+            if (empty($payment->CreatedAt)) $payment->CreatedAt = Carbon::now();
+            if (empty($payment->UpdatedAt)) $payment->UpdatedAt = Carbon::now();
         });
 
         static::updating(function ($payment) {
-            // Mỗi khi update -> luôn cập nhật UpdatedAt
             $payment->UpdatedAt = Carbon::now();
         });
     }
@@ -93,4 +59,9 @@ class Payment extends Model
 	{
 		return $this->belongsTo(User::class, 'UpdatedBy');
 	}
+
+	public function order()
+    {
+        return $this->belongsTo(Order::class, 'OrderId', 'OrderId');
+    }
 }

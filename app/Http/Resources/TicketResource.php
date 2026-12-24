@@ -10,66 +10,74 @@ class TicketResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'TicketId' => $this->TicketId,
-            'UserId' => $this->UserId,
+            'TicketId'    => $this->TicketId,
+            'ShowtimeId'  => $this->ShowtimeId,
+            'SeatId'      => $this->SeatId,
+            'UserId'      => $this->UserId,
+            'Status'      => $this->Status,
             'BookingTime' => $this->BookingTime?->format('d-m-Y H:i:s'),
-            'Status' => $this->Status,
-            'CreatedAt' => $this->CreatedAt?->format('d-m-Y H:i:s'),
-            
-            // Trả về user
-            'user' => $this->whenLoaded('user', function () {
-                return [
-                    'UserId' => $this->user->UserId,
-                    'FullName' => $this->user->FullName,
-                    'Email' => $this->user->Email,
-                    'PhoneNumber' => $this->user->PhoneNumber,
-                ];
-            }),
-            
-            // Trả về seat
-            'seat' => $this->whenLoaded('seat', function () {
-                return [
-                    'SeatId' => $this->seat->SeatId,
-                    'Row' => $this->seat->Row,
-                    'Number' => $this->seat->Number,
-                    'SeatType' => $this->seat->SeatType,
-                ];
-            }),
-            
-            // ⭐ SỬA LẠI CẤU TRÚC SHOWTIME CHO GIỐNG HỆT SHOWTIMERESOURCE CŨ
+            'CreatedAt'   => $this->CreatedAt?->format('d-m-Y H:i:s'),
+
+            // ─── User ──────────────────────────────────────────
+            'user' => $this->whenLoaded('user', fn () => $this->user ? [
+                'UserId'      => $this->user->UserId,
+                'FullName'    => $this->user->FullName,
+                'Email'       => $this->user->Email,
+                'PhoneNumber' => $this->user->PhoneNumber,
+            ] : null),
+
+            // ─── Seat ──────────────────────────────────────────
+            'seat' => $this->whenLoaded('seat', fn () => $this->seat ? [
+                'SeatId'    => $this->seat->SeatId,
+                'Row'       => $this->seat->Row,
+                'Number'    => $this->seat->Number,
+                'SeatType'  => $this->seat->SeatType,
+                'SeatLabel' => $this->seat->Row . $this->seat->Number,
+            ] : null),
+
+            // ─── Showtime ──────────────────────────────────────
             'showtime' => $this->whenLoaded('showtime', function () {
+                $st = $this->showtime;
+                if (!$st) return null;
+
+                $movie = $st->relationLoaded('movie') ? $st->movie : null;
+                $room  = $st->relationLoaded('room')  ? $st->room  : null;
+
                 return [
-                    'ShowtimeId' => $this->showtime->ShowtimeId,
-                    'StartTime' => $this->showtime->StartTime,
-                    'EndTime' => $this->showtime->EndTime,
-                    'Price' => $this->showtime->Price,
-                    'Status' => $this->showtime->Status,
-                    'movie' => $this->showtime->relationLoaded('movie') ? [
-                        'MovieId' => $this->showtime->movie->MovieId,
-                        'Title' => $this->showtime->movie->Title,
-                        'PosterUrl' => $this->showtime->movie->PosterUrl,
-                        'Duration' => $this->showtime->movie->Duration,
+                    'ShowtimeId' => $st->ShowtimeId,
+                    'StartTime'  => $st->StartTime,
+                    'EndTime'    => $st->EndTime,
+                    'Price'      => $st->Price,
+                    'Status'     => $st->Status,
+                    'MovieTitle' => $movie->Title ?? null,
+                    'movie' => $movie ? [
+                        'MovieId'   => $movie->MovieId,
+                        'Title'     => $movie->Title,
+                        'PosterUrl' => $movie->PosterUrl,
+                        'Duration'  => $movie->Duration,
                     ] : null,
-                    'room' => $this->showtime->relationLoaded('room') ? [
-                        'RoomId' => $this->showtime->room->RoomId,
-                        'Name' => $this->showtime->room->Name,
-                        'CinemaName' => $this->showtime->room->cinema->CinemaName ?? null, // Nếu cần tên rạp
+                    'room' => $room ? [
+                        'RoomId'     => $room->RoomId,
+                        'Name'       => $room->Name,
+                        'RoomName'   => $room->Name,
+                        'CinemaName' => $room->cinema->CinemaName ?? null,
                     ] : null,
                 ];
             }),
 
-            // Trả về combo
-            'orderDetails' => $this->whenLoaded('orderDetails', function () {
-                return $this->orderDetails->map(function ($detail) {
-                    return [
-                        'OrderDetailId' => $detail->OrderDetailId,
-                        'ItemId' => $detail->ItemId,
-                        'Price' => $detail->Price,
-                        'item' => $detail->relationLoaded('item') ? [
-                            'Name' => $detail->item->Name,
-                        ] : null,
-                    ];
-                });
+            // ─── Combo / Order details ─────────────────────────
+            'orderDetails' => $this->whenLoaded('orderdetails', function () {
+                return $this->orderdetails->map(fn ($detail) => [
+                    'OrderDetailId' => $detail->OrderDetailId,
+                    'ItemId'        => $detail->ItemId,
+                    'Quantity'      => $detail->Quantity ?? 1,
+                    'Price'         => $detail->Price ?? 0,
+                    'item' => $detail->relationLoaded('item') && $detail->item ? [
+                        'ItemName' => $detail->item->Name,
+                        'Name'     => $detail->item->Name,
+                        'ImageUrl' => $detail->item->ImageUrl ?? null,
+                    ] : null,
+                ]);
             }),
         ];
     }
