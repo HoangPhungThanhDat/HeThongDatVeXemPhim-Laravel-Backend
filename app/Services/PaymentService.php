@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Showtimeseat;
 use App\Repositories\PaymentRepository;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -16,9 +17,6 @@ class PaymentService
         $this->paymentRepository = $paymentRepository;
     }
 
-    /**
-     * Lấy danh sách payment cho admin
-     */
     public function getAllPayments()
     {
         return $this->paymentRepository->getAllWithRelations();
@@ -34,11 +32,10 @@ class PaymentService
         try {
             $userId = Auth::id() ?? 2;
 
-            // Lấy giá vé từ showtime
             $showtime = $this->paymentRepository->findShowtime((int) $bookingInfo['ShowtimeId']);
             $ticketPrice = $showtime ? $showtime->Price : 0;
 
-            // 1. Tạo Order
+            // 1. Tạo Order (Pending — chưa thanh toán)
             $order = $this->paymentRepository->createOrder([
                 'UserId'      => $userId,
                 'OrderDate'   => Carbon::now(),
@@ -46,7 +43,7 @@ class PaymentService
                 'Status'      => 'Pending',
             ]);
 
-            // 2. Tạo Ticket + OrderDetail + cập nhật ShowtimeSeat
+            // 2. Tạo Ticket + OrderDetail + cập nhật ShowtimeSeat = Reserved
             foreach ($bookingInfo['seats'] as $seatId) {
                 $ticket = $this->paymentRepository->createTicket([
                     'ShowtimeId'  => $bookingInfo['ShowtimeId'],
@@ -72,7 +69,7 @@ class PaymentService
                 );
             }
 
-            // 3. Tạo OrderDetail cho combo
+            // 3. Combo
             if (!empty($bookingInfo['combos'])) {
                 foreach ($bookingInfo['combos'] as $combo) {
                     $this->paymentRepository->createOrderDetail([
@@ -161,9 +158,6 @@ class PaymentService
     // PRIVATE HELPERS
     // ==========================================
 
-    /**
-     * Build URL thanh toán VNPay
-     */
     private function buildVnpayUrl($order, float $amount, string $ipAddr): array
     {
         $vnp_Url        = config('services.vnpay.url');
@@ -213,9 +207,6 @@ class PaymentService
         ];
     }
 
-    /**
-     * Build chuỗi hashdata từ mảng input (dùng chung cho IPN và tạo URL)
-     */
     private function buildHashData(array $inputData): string
     {
         $hashData = '';
@@ -233,6 +224,10 @@ class PaymentService
 
     /**
      * Xử lý thanh toán thành công
+     *
+     * 🔥 Có broadcast:
+     * - seat:booked cho từng ghế
+     * - order:created cho Staff
      */
     private function processSuccessPayment($order): void
     {
@@ -242,6 +237,7 @@ class PaymentService
 
             $orderDetails  = $this->paymentRepository->getOrderDetailsByOrderId($order->OrderId);
             $firstTicketId = null;
+            $seatCount     = 0;
 
             foreach ($orderDetails as $detail) {
                 if ($detail->TicketId) {
@@ -257,11 +253,32 @@ class PaymentService
                             $ticket->SeatId,
                             'Reserved'
                         );
+
+                        $seatCount++;
+
+                        // 🔥 Broadcast seat:booked cho từng ghế
+                        try {
+                            $showtimeSeat = Showtimeseat::where('ShowtimeId', $ticket->ShowtimeId)
+                                ->where('SeatId', $ticket->SeatId)
+                                ->first();
+
+                            if ($showtimeSeat) {
+                                SeatHoldService::release((int) $showtimeSeat->ShowtimeSeatId);
+
+                                SocketService::seatBooked(
+                                    (int) $ticket->ShowtimeId,
+                                    (int) $showtimeSeat->ShowtimeSeatId,
+                                    (int) ($order->UserId ?? 0)
+                                );
+                            }
+                        } catch (\Throwable $e) {
+                            Log::error('Broadcast seat booked failed: ' . $e->getMessage());
+                        }
                     }
                 }
             }
 
-            // Chỉ tạo 1 payment duy nhất (chống lặp dữ liệu)
+            // Payment (chống lặp)
             if ($firstTicketId) {
                 $this->paymentRepository->updateOrCreatePayment($firstTicketId, [
                     'Amount'        => $order->TotalAmount,
@@ -273,6 +290,22 @@ class PaymentService
             }
 
             $this->paymentRepository->commit();
+
+            // 🔥 Broadcast order:created cho Staff (sau khi commit thành công)
+            try {
+                SocketService::orderCreated([
+                    'OrderId'       => $order->OrderId,
+                    'UserId'        => $order->UserId,
+                    'TotalAmount'   => $order->TotalAmount,
+                    'Status'        => 'Paid',
+                    'SeatCount'     => $seatCount,
+                    'PaymentMethod' => 'VNPAY',
+                    'CreatedAt'     => now()->toIso8601String(),
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('Broadcast order created failed: ' . $e->getMessage());
+            }
+
         } catch (\Exception $e) {
             $this->paymentRepository->rollBack();
             Log::error('Lỗi xử lý đơn thành công: ' . $e->getMessage());
@@ -281,6 +314,8 @@ class PaymentService
 
     /**
      * Xử lý thanh toán thất bại
+     *
+     * 🔥 Có broadcast seat:unlocked khi giải phóng ghế
      */
     private function processFailedPayment($order): void
     {
@@ -300,6 +335,24 @@ class PaymentService
                             $ticket->SeatId,
                             'Available'
                         );
+
+                        // 🔥 Broadcast seat:unlocked (giải phóng ghế)
+                        try {
+                            $showtimeSeat = Showtimeseat::where('ShowtimeId', $ticket->ShowtimeId)
+                                ->where('SeatId', $ticket->SeatId)
+                                ->first();
+
+                            if ($showtimeSeat) {
+                                SeatHoldService::release((int) $showtimeSeat->ShowtimeSeatId);
+
+                                SocketService::seatUnlocked(
+                                    (int) $ticket->ShowtimeId,
+                                    (int) $showtimeSeat->ShowtimeSeatId
+                                );
+                            }
+                        } catch (\Throwable $e) {
+                            Log::error('Broadcast seat unlocked failed: ' . $e->getMessage());
+                        }
                     }
                 }
             }
