@@ -134,3 +134,4 @@ build/
 *.log
 logs/
 !storage/logs/.gitignore
+/storage/debugbar/
