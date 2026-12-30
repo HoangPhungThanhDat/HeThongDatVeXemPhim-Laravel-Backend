@@ -54,12 +54,23 @@ class SocketService
     }
 
     /**
-     * 🔥 Đơn hàng mới → broadcast cho STAFF (room staff:orders)
-     * (Không cần showtimeId — Staff muốn thấy TẤT CẢ đơn mới)
+     * 🔥 Đơn hàng mới → broadcast cho STAFF VÀ ADMIN
      */
     public static function orderCreated(array $order): void
     {
+        // Staff nhận thông báo
         self::emit('staff:orders', 'order:created', $order);
+        // 🔥 Admin cũng nhận thông báo
+        self::emit('admin:orders', 'order:created', $order);
+    }
+
+    /**
+     * 🔥 Đơn hàng đã thanh toán → broadcast cho STAFF VÀ ADMIN
+     */
+    public static function orderPaidNotify(array $order): void
+    {
+        self::emit('staff:orders', 'order:paid', $order);
+        self::emit('admin:orders', 'order:paid', $order);
     }
 
     public static function broadcast(string $event, array $data = []): void
