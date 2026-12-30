@@ -225,9 +225,10 @@ class PaymentService
     /**
      * Xử lý thanh toán thành công
      *
-     * 🔥 Có broadcast:
+     * 🔥 Broadcast:
      * - seat:booked cho từng ghế
-     * - order:created cho Staff
+     * - order:created cho Staff + Admin
+     * - order:paid cho Staff + Admin
      */
     private function processSuccessPayment($order): void
     {
@@ -291,9 +292,9 @@ class PaymentService
 
             $this->paymentRepository->commit();
 
-            // 🔥 Broadcast order:created cho Staff (sau khi commit thành công)
+            // 🔥 Broadcast order:created cho Staff + Admin
             try {
-                SocketService::orderCreated([
+                $payload = [
                     'OrderId'       => $order->OrderId,
                     'UserId'        => $order->UserId,
                     'TotalAmount'   => $order->TotalAmount,
@@ -301,7 +302,10 @@ class PaymentService
                     'SeatCount'     => $seatCount,
                     'PaymentMethod' => 'VNPAY',
                     'CreatedAt'     => now()->toIso8601String(),
-                ]);
+                ];
+
+                SocketService::orderCreated($payload);
+                SocketService::orderPaidNotify($payload);
             } catch (\Throwable $e) {
                 Log::error('Broadcast order created failed: ' . $e->getMessage());
             }
@@ -315,7 +319,7 @@ class PaymentService
     /**
      * Xử lý thanh toán thất bại
      *
-     * 🔥 Có broadcast seat:unlocked khi giải phóng ghế
+     * 🔥 Broadcast seat:unlocked khi giải phóng ghế
      */
     private function processFailedPayment($order): void
     {
