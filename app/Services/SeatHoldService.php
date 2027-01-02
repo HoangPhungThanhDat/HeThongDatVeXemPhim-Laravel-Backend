@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Showtimeseat;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
 
 class SeatHoldService
@@ -31,7 +32,11 @@ class SeatHoldService
             'expiredAt' => $expiredAt,
         ];
 
-        Redis::setex(self::key($showtimeSeatId), self::HOLD_TTL_SECONDS, json_encode($data));
+        Redis::setex(
+            self::key($showtimeSeatId),
+            self::HOLD_TTL_SECONDS,
+            json_encode($data, JSON_UNESCAPED_UNICODE)
+        );
 
         return $data;
     }
@@ -48,7 +53,8 @@ class SeatHoldService
         if (!is_array($data)) return null;
 
         if (($data['expiredAt'] ?? 0) <= time()) {
-            self::release($showtimeSeatId);
+            // 🔥 Hết hạn → nhả cả Redis + DB + socket
+            self::releaseAndUpdateDb($showtimeSeatId);
             return null;
         }
 
@@ -56,7 +62,7 @@ class SeatHoldService
     }
 
     /**
-     * Giải phóng ghế (khi user bỏ chọn / thanh toán xong)
+     * Giải phóng ghế khỏi Redis (không đụng DB)
      */
     public static function release(int $showtimeSeatId): void
     {
@@ -64,7 +70,36 @@ class SeatHoldService
     }
 
     /**
+     * 🔥 Giải phóng ghế toàn diện:
+     * 1. Xóa key trong Redis
+     * 2. Nếu DB đang là Held → chuyển về Available
+     * 3. Phát socket `seat:unlocked` cho client/staff/admin
+     */
+    public static function releaseAndUpdateDb(int $showtimeSeatId): void
+    {
+        self::release($showtimeSeatId);
+
+        try {
+            $seat = Showtimeseat::find($showtimeSeatId);
+
+            if ($seat && strcasecmp((string) $seat->Status, 'Held') === 0) {
+                $seat->Status    = 'Available';
+                $seat->UpdatedAt = now();
+                $seat->save();
+
+                SocketService::seatUnlocked(
+                    (int) $seat->ShowtimeId,
+                    (int) $seat->ShowtimeSeatId
+                );
+            }
+        } catch (\Throwable $e) {
+            Log::error('SeatHoldService releaseAndUpdateDb failed: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Lấy tất cả ghế đang Held của 1 showtime (dùng khi F5)
+     * Tự động dọn các ghế đã hết hạn trong DB luôn.
      */
     public static function getHeldSeatsForShowtime(int $showtimeId): array
     {
@@ -73,8 +108,12 @@ class SeatHoldService
             ->pluck('ShowtimeSeatId');
 
         $result = [];
+
         foreach ($seatIds as $seatId) {
             $hold = self::get((int) $seatId);
+
+            // self::get() sẽ tự gọi releaseAndUpdateDb() nếu hết hạn
+            // → khi hết hạn, $hold = null và ghế đã về Available
             if ($hold) {
                 $result[] = [
                     'ShowtimeSeatId' => (int) $seatId,
